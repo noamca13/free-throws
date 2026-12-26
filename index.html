@@ -3,54 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F6F3EA">
+<meta name="theme-color" content="#0B1420">
 <title>זריקות עונשין</title>
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
 
 <!-- ===== CSS: איך זה נראה ===== -->
 <style>
-  :root { --paper: #F6F3EA; --ink: #24332D; --soft: #5C6A63; --ball: #C7452D; }
+  :root { --night: #0B1420; --light: #FFFFFF; --soft: #B4C2D1; --amber: #FFB454; }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body {
-    background: var(--paper); color: var(--ink);
+    background: var(--night); color: var(--light);
     font-family: Rubik, Arial, sans-serif;
     /* שלוש השורות הבאות מונעות גלילה, סימון טקסט ותפריט בזמן לחיצה ארוכה */
     touch-action: none; user-select: none; -webkit-user-select: none;
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
   }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; cursor: pointer; }
-  .top, .bottom { position: fixed; inset-inline: 0; pointer-events: none; }
-  .top { top: calc(env(safe-area-inset-top) + 18px); padding-inline: 24px; }
-  .stats { display: flex; justify-content: space-between; max-width: 460px; margin-inline: auto; }
-  .stats div { text-align: center; min-width: 72px; }
-  .stats dt { font-size: 14px; color: var(--soft); }
-  .stats dd { font-size: 34px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
-  #word { height: 48px; margin-top: 10px; text-align: center; font-size: 36px; font-weight: 500; }
-  #word.perfect { color: var(--ball); }
-  .bottom { bottom: calc(env(safe-area-inset-bottom) + 14px); text-align: center; }
-  #hint { min-height: 24px; font-size: 17px; }
-  .version { margin-top: 10px; font-size: 12px; color: var(--soft); }
+  .top, .bottom { position: fixed; inset-inline: 0; pointer-events: none; text-align: center; }
+  .top { top: calc(env(safe-area-inset-top) + 14px); }
+  #score { font-size: 92px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  #best { display: inline-block; margin-top: 2px; font-size: 18px; font-weight: 500; color: var(--amber); }
+  #word {
+    position: fixed; pointer-events: none; transform: translate(-50%, -50%);
+    font-size: 40px; font-weight: 700; line-height: 1; white-space: nowrap;
+  }
+  #word.perfect { color: var(--amber); }
+  .bottom { bottom: calc(env(safe-area-inset-bottom) + 12px); }
+  #hint { min-height: 24px; font-size: 18px; font-weight: 500; }
+  .version { margin-top: 6px; font-size: 12px; color: var(--soft); }
+  .pop { animation: pop .35s ease-out; }
+  #best.record { animation: record 1.6s ease-out; }
+  @keyframes pop { 30% { transform: scale(1.18); } }
+  @keyframes record { 15%, 60% { transform: scale(1.5); } }
+  @media (max-height: 480px) { #score { font-size: 56px; } #best { font-size: 15px; } #word { font-size: 28px; } }
+  @media (prefers-reduced-motion: reduce) { .pop, #best.record { animation: none; } }
 </style>
 </head>
 <body>
 
 <!-- ===== HTML: מה יש על המסך ===== -->
-<canvas id="court" role="img" aria-label="שחקן על קו העונשין מול הסל"></canvas>
+<canvas id="court" role="img" aria-label="שחקן על קו העונשין מול הסל, באולם בלילה"></canvas>
 <div class="top">
-  <dl class="stats">
-    <div><dt>ניקוד</dt><dd id="score">0</dd></div>
-    <div><dt>רצף</dt><dd id="streak">0</dd></div>
-    <div><dt>שיא רצף</dt><dd id="best">0</dd></div>
-  </dl>
-  <p id="word" aria-live="polite"></p>
+  <p id="score" aria-label="ניקוד">0</p>
+  <p id="best"></p>
 </div>
+<p id="word" aria-live="polite"></p>
 <div class="bottom">
   <p id="hint">לוחצים ומחזיקים, עוזבים בשיא</p>
-  <p class="version">גרסה <bdi>1.0</bdi></p>
+  <p class="version">גרסה <bdi>1.1</bdi></p>
 </div>
 
 <!-- ===== JavaScript: מה קורה כשלוחצים ===== -->
@@ -182,9 +186,13 @@ let pressedAt = 0;
 let poseP = 0;
 let ball = null;
 let trail = [];
-let doneFor = 0;
-let netKick = 0;
-let score = 0, streak = 0, best = loadBest();
+let doneFor = 0;        // כמה זמן עבר מאז שהזריקה הוכרעה
+let sinceRelease = 0;   // כמה זמן עבר מאז שהכדור עזב את היד
+let sinceScore = 99;    // כמה זמן עבר מאז הקליעה האחרונה
+let spin = 0;           // זווית הסיבוב של הכדור
+let recordShown = false;
+let score = 0;          // קליעות ברצף. החטאה מאפסת
+let best = loadBest();
 
 function loadBest() {
   try { return Number(JSON.parse(localStorage.getItem(SAVE_KEY)).best) || 0; }
@@ -194,10 +202,14 @@ function saveBest() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify({ best })); }
   catch { /* גלישה פרטית: המשחק ממשיך, רק השיא לא נשמר */ }
 }
-function showStats() {
+function replay(element, className) { // מפעיל אנימציה מחדש
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.classList.add(className);
+}
+function showScore() {
   $('score').textContent = score;
-  $('streak').textContent = streak;
-  $('best').textContent = best;
+  $('best').textContent = (recordShown ? 'שיא חדש ' : 'שיא ') + best;
 }
 function showWord(text, perfect) {
   $('word').textContent = text;
@@ -227,6 +239,7 @@ function release(time) {
   ball = launchBall(ballInHand(getPose(poseP)), error);
   phase = 'flying';
   doneFor = 0;
+  sinceRelease = 0;
   $('hint').textContent = '';
   if (Math.abs(error) <= PERFECT_MS) showWord('בול', true);
   else showWord(error < 0 ? 'מוקדם' : 'מאוחר');
@@ -239,13 +252,19 @@ function cancel() {
 function finishShot() {
   if (ball.scored) {
     score += 1;
-    streak += 1;
-    netKick = 1;
-    if (streak > best) { best = streak; saveBest(); }
+    sinceScore = 0;
+    replay($('score'), 'pop');
+    if (score > best) {
+      const firstTime = !recordShown && best > 0; // חוגגים פעם אחת בכל רצף
+      best = score;
+      saveBest();
+      if (firstTime) { recordShown = true; replay($('best'), 'record'); }
+    }
   } else {
-    streak = 0;
+    score = 0;
+    recordShown = false;
   }
-  showStats();
+  showScore();
 }
 
 // ---------------------------------------------------------------
@@ -279,104 +298,428 @@ addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
 
 // ---------------------------------------------------------------
-// ציור
+// מצלמה: ממטרים לפיקסלים
 // ---------------------------------------------------------------
+// כדי שהשחקן והסל יהיו גדולים, המרחק ביניהם מצויר מכווץ.
+// זה רק ציור! חישוב הזריקה למעלה משתמש במרחק האמיתי
+const SQUEEZE = 0.65;
+function squeezeX(x) {
+  if (x <= 0.5) return x;
+  if (x <= 3.3) return 0.5 + (x - 0.5) * SQUEEZE;
+  const start = 0.5 + 2.8 * SQUEEZE;
+  const u = Math.min(1, (x - 3.3) / 0.5); // ליד הסל חוזרים בהדרגה לגודל מלא
+  return start + 0.5 * (SQUEEZE * u + (1 - SQUEEZE) * u * u / 2) + Math.max(0, x - 3.8);
+}
+
 const canvas = $('court');
 const ctx = canvas.getContext('2d');
-const INK = '#24332D', ACCENT = '#C7452D';
+const backdrop = document.createElement('canvas'); // הרקע מצויר פעם אחת ונשמר
+const LEFT_EDGE = -0.5, RIGHT_EDGE = squeezeX(4.85);
 let view = {};
 
+const sx = x => view.left + (squeezeX(x) - LEFT_EDGE) * view.scale;
+const sy = y => view.ground - y * view.scale;
+
 function resize() {
-  const w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  const bottomSpace = Math.max(90, h * 0.17);
-  const scale = Math.min(w / 5.75, (h - bottomSpace - 125) / 4.75);
-  const spare = Math.max(0, h - bottomSpace - 125 - 4.3 * scale); // גובה פנוי במסך ארוך
-  view = { w, h, dpr, scale, left: (w - 5.75 * scale) / 2 + 0.7 * scale, ground: h - bottomSpace - spare * 0.4 };
+  const w = innerWidth, h = innerHeight, dpr = Math.min(3, devicePixelRatio || 1);
+  const width = RIGHT_EDGE - LEFT_EDGE;
+  const bottomSpace = Math.max(84, h * 0.17);
+  const topSpace = h > 480 ? 125 : 20;
+  const scale = Math.min(w / width, (h - bottomSpace - topSpace) / 4.1);
+  const spare = Math.max(0, h - bottomSpace - topSpace - 4.1 * scale);
+  view = { w, h, dpr, scale, left: (w - width * scale) / 2, ground: h - bottomSpace - spare * 0.25 };
+  for (const c of [canvas, backdrop]) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+  }
+  $('word').style.left = sx(2.1) + 'px';
+  $('word').style.top = sy(2.5) + 'px';
+  drawBackdrop(backdrop.getContext('2d'));
 }
 addEventListener('resize', resize);
 
-const sx = x => view.left + x * view.scale; // ממטרים לפיקסלים
-const sy = y => view.ground - y * view.scale;
-
-function line(points, width = 3, color = INK) {
-  ctx.beginPath();
-  points.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
-  ctx.lineWidth = width;
-  ctx.strokeStyle = color;
-  ctx.stroke();
-}
-function circle(x, y, r) {
-  ctx.beginPath();
-  ctx.arc(sx(x), sy(y), r * view.scale, 0, Math.PI * 2);
+// ---------------------------------------------------------------
+// ציור האולם: תאורה, קהל בצל ופרקט
+// ---------------------------------------------------------------
+function ellipse(c, x, y, rx, ry, color) {
+  c.beginPath();
+  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  c.fillStyle = color;
+  c.fill();
 }
 
-function drawBasket() {
-  line([{ x: 4.85, y: 0 }, { x: 4.85, y: 3.3 }, { x: BOARD.x, y: 3.3 }]);
-  line([{ x: BOARD.x, y: BOARD.bottom }, { x: BOARD.x, y: BOARD.top }], 5);
-  const L = RIM.x - RIM.r, R = RIM.x + RIM.r, y = RIM.y;
-  const low = y - 0.42 - 0.1 * netKick, sway = 0.05 * netKick;
-  for (let i = 0; i <= 4; i++) {
-    const top = mix(L, R, i / 4), end = mix(L + 0.09, R - 0.09, i / 4) + sway;
-    line([{ x: top, y }, { x: end, y: low }], 1.3);
+function lightBeam(c, topX, floorX, topHalf, floorHalf, floorY, strength) {
+  const g = c.createLinearGradient(0, 0, 0, floorY);
+  g.addColorStop(0, `rgba(255, 226, 180, ${strength})`);
+  g.addColorStop(1, 'rgba(255, 226, 180, 0.02)');
+  c.beginPath();
+  c.moveTo(topX - topHalf, 0);
+  c.lineTo(topX + topHalf, 0);
+  c.lineTo(floorX + floorHalf, floorY);
+  c.lineTo(floorX - floorHalf, floorY);
+  c.closePath();
+  c.fillStyle = g;
+  c.fill();
+}
+
+function drawBackdrop(c) {
+  const { w, h, dpr, scale: s, ground } = view;
+  const floorTop = ground - 0.24 * s;
+  let seed = 7; // "אקראי" קבוע, כדי שהקהל ייראה אותו דבר בכל פעם
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const wall = c.createLinearGradient(0, 0, 0, floorTop);
+  wall.addColorStop(0, '#0B1420');
+  wall.addColorStop(1, '#1B2C42');
+  c.fillStyle = wall;
+  c.fillRect(0, 0, w, h);
+
+  // שורות קהל, מהרחוקה לקרובה
+  const rows = [[1.72, '#1D2F46'], [1.42, '#192A3F'], [1.1, '#142336'], [0.78, '#101C2C']];
+  rows.forEach(([height, color], row) => {
+    const y = ground - height * s;
+    const gap = 0.33 * s;
+    for (let x = -gap + (row % 2) * gap / 2; x < w + gap; x += gap) {
+      const px = x + (random() - 0.5) * gap * 0.3;
+      const py = y + (random() - 0.5) * 0.1 * s;
+      ellipse(c, px, py, 0.085 * s, 0.105 * s, color);
+      ellipse(c, px, py + 0.32 * s, 0.17 * s, 0.21 * s, color);
+    }
+    c.fillStyle = color;
+    c.fillRect(0, y + 0.3 * s, w, floorTop - y);
+  });
+
+  // מחיצה בין הקהל למגרש
+  c.fillStyle = '#0C1623';
+  c.fillRect(0, floorTop - 0.3 * s, w, 0.3 * s);
+  c.fillStyle = '#C8642E';
+  c.fillRect(0, floorTop - 0.3 * s, w, Math.max(2, 0.025 * s));
+
+  // פרקט: פסים שנעשים רחבים ככל שמתקרבים
+  const wood = c.createLinearGradient(0, floorTop, 0, h);
+  wood.addColorStop(0, '#A86C38');
+  wood.addColorStop(0.35, '#8A5429');
+  wood.addColorStop(1, '#3A2213');
+  c.fillStyle = wood;
+  c.fillRect(0, floorTop, w, h - floorTop);
+  let y = floorTop, plank = 0.05 * s;
+  while (y < h) {
+    let x = -random() * s;
+    while (x < w) {
+      const len = (0.7 + random() * 0.9) * s;
+      c.fillStyle = random() > 0.5 ? `rgba(255, 220, 170, ${random() * 0.07})` : `rgba(40, 15, 0, ${random() * 0.13})`;
+      c.fillRect(x, y, len, plank);
+      c.fillStyle = 'rgba(40, 18, 5, 0.35)';
+      c.fillRect(x, y, 1, plank);
+      x += len;
+    }
+    c.fillStyle = 'rgba(40, 18, 5, 0.3)';
+    c.fillRect(0, y, w, 1);
+    y += plank;
+    plank *= 1.22;
   }
-  for (const t of [0.35, 0.7]) {
-    const inset = 0.09 * t, ny = mix(y, low, t);
-    line([{ x: L + inset + sway * t, y: ny }, { x: R - inset + sway * t, y: ny }], 1.3);
+
+  // קו העונשין
+  c.beginPath();
+  c.moveTo(sx(0.36) + 0.05 * s, floorTop);
+  c.lineTo(sx(0.36) + 0.11 * s, floorTop);
+  c.lineTo(sx(0.36) - 0.1 * s, ground + 0.5 * s);
+  c.lineTo(sx(0.36) - 0.2 * s, ground + 0.5 * s);
+  c.closePath();
+  c.fillStyle = 'rgba(255, 246, 230, 0.8)';
+  c.fill();
+
+  // אור: אלומה על השחקן ואלומה על הסל, וכתמי אור על הרצפה
+  c.globalCompositeOperation = 'lighter';
+  for (let i = 1; i <= 12; i++) { // הרבה אלומות חלשות זו בתוך זו נותנות קצה רך
+    const size = i / 12;
+    lightBeam(c, sx(0.6), sx(0.05), 0.35 * s * size, 1.05 * s * size, ground, 0.02);
+    lightBeam(c, sx(3.6), sx(4.3), 0.35 * s * size, 1.1 * s * size, ground, 0.017);
   }
-  line([{ x: L, y }, { x: BOARD.x, y }], 4, ACCENT);
+  for (const x of [0.05, 4.3]) {
+    c.save();
+    c.translate(sx(x), ground);
+    c.scale(1, 0.24);
+    const pool = c.createRadialGradient(0, 0, 0, 0, 0, 1.05 * s);
+    pool.addColorStop(0, 'rgba(255, 214, 150, 0.38)');
+    pool.addColorStop(1, 'rgba(255, 214, 150, 0)');
+    c.fillStyle = pool;
+    c.fillRect(-1.05 * s, -1.05 * s, 2.1 * s, 2.1 * s);
+    c.restore();
+  }
+  c.globalCompositeOperation = 'source-over';
 }
 
-function drawPlayer(p, following) {
-  const s = getPose(p);
-  const toe = { x: 0.1, y: 0.03 };
-  const knee = joint(s.heel, s.hip, 0.49, 0.5, -1);
-  const back = { x: s.heel.x - 0.16, y: s.heel.y };
-  const backKnee = joint(back, s.hip, 0.5, 0.5, -1);
-  line([{ x: toe.x - 0.16, y: 0.03 }, back, backKnee, s.hip], 2.2);
-  line([toe, s.heel, knee, s.hip, s.neck], 3.2);
-  const shoulder = { x: s.neck.x, y: s.neck.y - 0.08 };
-  const elbow = joint(shoulder, s.hand, 0.36, 0.37, -1);
-  line([shoulder, elbow, s.hand], 3.2);
-  // כף היד: מחזיקה את הכדור, ואחרי השחרור נופלת קדימה ורפויה
-  const palm = following ? { x: s.hand.x + 0.14, y: s.hand.y - 0.07 }
-                         : { x: s.hand.x + 0.1, y: s.hand.y + 0.03 };
-  line([s.hand, palm], 3.2);
-  circle(s.neck.x - 0.02, s.neck.y + 0.19, 0.13);
-  ctx.fillStyle = '#F6F3EA';
+// ---------------------------------------------------------------
+// ציור השחקן
+// ---------------------------------------------------------------
+const SKIN = ['#D29468', '#8F5836'], SKIN_BACK = ['#96613F', '#69412A'];
+const WHITE = ['#FFFFFF', '#B9C3CF'], WHITE_BACK = ['#AEB9C6', '#7F8B9A'];
+
+// איבר: צורה שמתחילה עבה ונגמרת דקה, עם צד מואר וצד מוצל
+function limb(a, b, ra, rb, [lit, shade]) {
+  const s = view.scale;
+  const ax = sx(a.x), ay = sy(a.y), bx = ax + (b.x - a.x) * s, by = sy(b.y);
+  const angle = Math.atan2(by - ay, bx - ax);
+  const nx = Math.cos(angle + Math.PI / 2), ny = Math.sin(angle + Math.PI / 2);
+  const side = nx * 0.8 - ny * 0.6 > 0 ? 1 : -1; // האור מגיע מלמעלה, מכיוון הסל
+  const r = Math.max(ra, rb) * s;
+  const g = ctx.createLinearGradient(ax + nx * r * side, ay + ny * r * side, ax - nx * r * side, ay - ny * r * side);
+  g.addColorStop(0.15, lit);
+  g.addColorStop(0.95, shade);
+  ctx.beginPath();
+  ctx.arc(ax, ay, ra * s, angle + Math.PI / 2, angle - Math.PI / 2);
+  ctx.arc(bx, by, rb * s, angle - Math.PI / 2, angle + Math.PI / 2);
+  ctx.closePath();
+  ctx.fillStyle = g;
   ctx.fill();
-  ctx.lineWidth = 3.2;
-  ctx.strokeStyle = INK;
-  ctx.stroke();
 }
 
+function drawShoe(heel, back) {
+  const s = view.scale;
+  ctx.save();
+  ctx.translate(sx(heel.x), sy(heel.y));
+  ctx.rotate(Math.atan2((heel.y - 0.03) * s, 0.2 * s)); // העקב עולה, הבוהן נשארת
+  ctx.scale(s, s);
+  ctx.beginPath();
+  ctx.moveTo(-0.075, -0.12);
+  ctx.lineTo(0.05, -0.12);
+  ctx.quadraticCurveTo(0.1, -0.06, 0.2, -0.045);
+  ctx.quadraticCurveTo(0.25, -0.03, 0.24, 0.01);
+  ctx.lineTo(-0.085, 0.01);
+  ctx.closePath();
+  ctx.fillStyle = back ? '#A3482A' : '#EE6A35';
+  ctx.fill();
+  ctx.fillStyle = back ? '#9AA6B4' : '#FFFFFF';
+  ctx.fillRect(-0.09, 0, 0.335, 0.032);
+  ctx.restore();
+}
+
+function drawLeg(heel, hip, back) {
+  const skin = back ? SKIN_BACK : SKIN, cloth = back ? WHITE_BACK : WHITE;
+  const ankle = { x: heel.x, y: heel.y + 0.08 };
+  const knee = joint(ankle, hip, 0.46, 0.5, -1);
+  limb(knee, ankle, 0.068, 0.042, skin);
+  limb(ankle, mixPoint(ankle, knee, 0.28), 0.046, 0.052, cloth); // גרב
+  limb(hip, knee, 0.1, 0.07, skin);
+  drawShoe(heel, back);
+  limb(hip, mixPoint(hip, knee, 0.72), 0.13, 0.115, cloth); // מכנסיים
+}
+
+function drawHead(neck) {
+  const s = view.scale;
+  ctx.save();
+  ctx.translate(sx(neck.x), sy(neck.y + 0.2));
+  ctx.rotate(-0.14); // המבט אל הטבעת
+  ctx.scale(s, s);
+  const g = ctx.createLinearGradient(0.12, -0.1, -0.1, 0.1);
+  g.addColorStop(0, SKIN[0]);
+  g.addColorStop(1, SKIN[1]);
+  ctx.beginPath(); // פרופיל: מצח, אף, סנטר, עורף
+  ctx.moveTo(-0.1, -0.04);
+  ctx.bezierCurveTo(-0.09, -0.16, 0.09, -0.17, 0.105, -0.04);
+  ctx.lineTo(0.135, 0.015);
+  ctx.lineTo(0.108, 0.03);
+  ctx.quadraticCurveTo(0.115, 0.1, 0.07, 0.115);
+  ctx.quadraticCurveTo(-0.01, 0.12, -0.05, 0.07);
+  ctx.quadraticCurveTo(-0.1, 0.04, -0.1, -0.04);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.beginPath(); // שיער
+  ctx.moveTo(-0.108, 0.02);
+  ctx.bezierCurveTo(-0.135, -0.17, 0.08, -0.2, 0.108, -0.06);
+  ctx.quadraticCurveTo(0.02, -0.09, -0.015, -0.045);
+  ctx.lineTo(-0.04, 0.03);
+  ctx.closePath();
+  ctx.fillStyle = '#1D1411';
+  ctx.fill();
+  ctx.beginPath(); // סרט ראש
+  ctx.moveTo(-0.113, -0.02);
+  ctx.quadraticCurveTo(0, -0.07, 0.108, -0.058);
+  ctx.lineWidth = 0.032;
+  ctx.strokeStyle = '#EE6A35';
+  ctx.stroke();
+  ctx.fillStyle = SKIN[1];
+  ctx.beginPath(); // אוזן
+  ctx.ellipse(-0.02, 0.012, 0.018, 0.028, 0, 0, 7);
+  ctx.fill();
+  ctx.fillStyle = '#1D1411';
+  ctx.beginPath(); // עין
+  ctx.arc(0.078, -0.012, 0.011, 0, 7);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawArm(shoulder, wrist, fingerAngle, back) {
+  const skin = back ? SKIN_BACK : SKIN;
+  const elbow = joint(shoulder, wrist, 0.36, 0.37, -1);
+  limb(shoulder, elbow, 0.068, 0.048, skin);
+  limb(elbow, wrist, 0.05, 0.032, skin);
+  const tip = { x: wrist.x + Math.cos(fingerAngle) * 0.13, y: wrist.y + Math.sin(fingerAngle) * 0.13 };
+  limb(wrist, tip, 0.036, 0.022, skin);
+}
+
+function drawPlayer(p, follow, heldBall) {
+  const pose = getPose(p);
+  const { heel, hip, neck, hand } = pose;
+  const shoulder = { x: neck.x, y: neck.y - 0.08 };
+
+  // היד התומכת: בצד הכדור, ואחרי השחרור נשארת קצת מתחת
+  const guide = { x: hand.x + mix(0.02, -0.06, follow), y: hand.y + mix(0.06, -0.12, follow) };
+  drawArm({ x: shoulder.x + 0.03, y: shoulder.y }, guide, mix(1.1, 0.9, follow), true);
+  drawLeg({ x: heel.x - 0.17, y: heel.y }, { x: hip.x - 0.02, y: hip.y }, true);
+  drawLeg(heel, hip, false);
+
+  limb(shoulder, hip, 0.135, 0.125, WHITE); // גופייה
+  limb({ x: shoulder.x - 0.02, y: shoulder.y - 0.06 }, { x: hip.x - 0.01, y: hip.y + 0.04 }, 0.022, 0.022, ['#EE6A35', '#C24F24']);
+  limb({ x: hip.x - 0.1, y: hip.y + 0.03 }, { x: hip.x + 0.1, y: hip.y + 0.03 }, 0.022, 0.022, ['#EE6A35', '#C24F24']);
+  limb(neck, { x: neck.x, y: neck.y + 0.1 }, 0.062, 0.055, SKIN);
+  drawHead(neck);
+  if (heldBall) drawBall(heldBall);
+  // כף היד: מתחת לכדור, ואחרי השחרור נופלת קדימה ורפויה
+  drawArm(shoulder, hand, mix(1.5, -0.75, follow), false);
+}
+
+// ---------------------------------------------------------------
+// ציור הכדור והסל
+// ---------------------------------------------------------------
 function drawBall(b) {
-  circle(b.x, b.y, BALL_R);
-  ctx.fillStyle = ACCENT;
-  ctx.fill();
+  const r = BALL_R * view.scale, x = sx(b.x), y = sy(b.y);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.clip();
+  const g = ctx.createRadialGradient(r * 0.35, -r * 0.45, r * 0.1, 0, 0, r * 1.15);
+  g.addColorStop(0, '#FFB06A');
+  g.addColorStop(0.5, '#EC7431');
+  g.addColorStop(1, '#94390F');
+  ctx.fillStyle = g;
+  ctx.fillRect(-r, -r, 2 * r, 2 * r);
+  ctx.rotate(spin); // התפרים מסתובבים, האור נשאר במקום
+  ctx.strokeStyle = '#4A1D0A';
+  ctx.lineWidth = Math.max(1, r * 0.1);
+  ctx.beginPath();
+  ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
+  ctx.moveTo(0, -r); ctx.lineTo(0, r);
+  ctx.moveTo(-r * 0.75, -r); ctx.quadraticCurveTo(-r * 0.1, 0, -r * 0.75, r);
+  ctx.moveTo(r * 0.75, -r); ctx.quadraticCurveTo(r * 0.1, 0, r * 0.75, r);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function polygon(points, fill, stroke, width) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width * view.scale; ctx.stroke(); }
+}
+
+function drawStand() {
+  const s = view.scale, B = BOARD;
+  polygon([[4.69, 0], [4.69, 3.42], [4.77, 3.42], [4.77, 0]], '#51647A');
+  polygon([[4.62, 0], [4.62, 1.75], [4.84, 1.75], [4.84, 0]], '#C8552A'); // ריפוד
+  polygon([[4.62, 0], [4.62, 1.75], [4.66, 1.75], [4.66, 0]], '#EE6A35');
+  polygon([[B.x + 0.05, 3.42], [4.72, 3.42], [4.72, 3.34], [B.x + 0.05, 3.34]], '#51647A');
+  polygon([[B.x, B.bottom], [B.x, B.top], [B.x + 0.13, B.top + 0.09], [B.x + 0.13, B.bottom + 0.09]],
+    'rgba(200, 225, 245, 0.28)', '#DCE8F3', 0.022);
+  polygon([[B.x - 0.012, B.bottom], [B.x - 0.012, B.top], [B.x + 0.018, B.top], [B.x + 0.018, B.bottom]], '#FFFFFF');
+  polygon([[RIM.x + RIM.r, RIM.y + 0.025], [B.x, RIM.y + 0.025], [B.x, RIM.y - 0.05]], '#D9501F');
+}
+
+// הטבעת מצוירת בשני חצאים, כדי שהכדור יעבור ביניהם
+function drawRim(front) {
+  ctx.beginPath();
+  ctx.ellipse(sx(RIM.x), sy(RIM.y), RIM.r * view.scale, 0.05 * view.scale, 0, front ? 0 : Math.PI, front ? Math.PI : 2 * Math.PI);
+  ctx.strokeStyle = front ? '#FF6B35' : '#B8431A';
+  ctx.lineWidth = 0.035 * view.scale;
+  ctx.stroke();
+}
+
+function drawNet(front) {
+  const s = view.scale, rows = 5, cols = 6;
+  const t = sinceScore - 0.16; // הרשת קופצת כשהכדור יוצא ממנה
+  const lift = t > 0 ? Math.exp(-5 * t) * Math.sin(16 * t) : 0;
+  const length = 0.43 * (1 - 0.45 * lift);
+  const point = (row, col) => {
+    const f = row / rows, y = RIM.y - length * f;
+    let r = mix(RIM.r, 0.125, Math.sqrt(f));
+    if (ball && ball.scored) { // הכדור מותח את הרשת כשהוא עובר
+      const d = Math.abs(ball.y - y);
+      if (d < BALL_R * 1.3) r = Math.max(r, BALL_R * 1.12 * Math.sqrt(1 - (d / (BALL_R * 1.3)) ** 2));
+    }
+    const angle = Math.PI * (col + (row % 2) / 2) / cols;
+    return [sx(RIM.x) + Math.cos(angle) * r * s, sy(y) + Math.sin(angle) * r * 0.2 * s * (front ? 1 : -1)];
+  };
+  ctx.beginPath();
+  for (let row = 0; row < rows; row++) {
+    const odd = row % 2;
+    for (let col = 0; col <= cols - odd; col++) {
+      const from = point(row, col);
+      for (const next of odd ? [col, col + 1] : [col - 1, col]) {
+        if (next < 0 || next > cols - (odd ? 0 : 1)) continue;
+        ctx.moveTo(...from);
+        ctx.lineTo(...point(row + 1, next));
+      }
+    }
+  }
+  ctx.strokeStyle = front ? 'rgba(255, 255, 255, 0.92)' : 'rgba(190, 205, 220, 0.45)';
+  ctx.lineWidth = Math.max(1, 0.014 * s);
+  ctx.stroke();
+}
+
+function drawShadow(x, height, radius) {
+  const fade = 1 / (1 + height * 0.7);
+  ellipse(ctx, sx(x), view.ground + 0.03 * view.scale, radius * view.scale * (0.7 + 0.3 * fade),
+    radius * 0.2 * view.scale, `rgba(15, 6, 0, ${0.5 * fade})`);
+}
+
+function drawGlow(x, y, radius, strength) {
+  if (strength <= 0.01) return;
+  const r = radius * view.scale, g = ctx.createRadialGradient(sx(x), sy(y), 0, sx(x), sy(y), r);
+  g.addColorStop(0, `rgba(255, 205, 130, ${strength})`);
+  g.addColorStop(1, 'rgba(255, 205, 130, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(sx(x) - r, sy(y) - r, 2 * r, 2 * r);
+}
+
+function drawTrail() {
+  if (trail.length < 2) return;
+  ctx.beginPath();
+  trail.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
+  ctx.setLineDash([0.5, 0.09 * view.scale]);
+  ctx.lineWidth = 0.032 * view.scale;
+  ctx.strokeStyle = 'rgba(255, 180, 84, 0.85)';
+  ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(backdrop, 0, 0);
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-  ctx.clearRect(0, 0, view.w, view.h);
   ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = INK;
-  ctx.beginPath();
-  ctx.moveTo(0, view.ground);
-  ctx.lineTo(view.w, view.ground);
-  ctx.stroke();
-  line([{ x: 0.2, y: 0 }, { x: 0.2, y: -0.12 }], 3, ACCENT); // קו העונשין
 
-  if (trail.length > 1) {
-    ctx.setLineDash([2, 7]);
-    line(trail, 2, ACCENT);
-    ctx.setLineDash([]);
-  }
-  drawBasket();
-  drawPlayer(poseP, phase === 'flying' && doneFor < 0.4);
-  drawBall(ball || ballInHand(getPose(poseP)));
+  const follow = phase === 'flying' && doneFor < 0.4 ? Math.min(1, sinceRelease / 0.13) : 0;
+  const held = ball ? null : ballInHand(getPose(poseP));
+  drawGlow(0.15, 1.3, 1.5, 0.05 + 0.09 * poseP);
+  drawGlow(RIM.x, RIM.y, 1.3, 0.4 * Math.exp(-4 * sinceScore));
+  drawShadow(0, 0, 0.42);
+  drawShadow(4.73, 0, 0.3);
+  if (ball) drawShadow(ball.x, ball.y, 0.16);
+
+  drawTrail();
+  drawStand();
+  drawRim(false);
+  drawNet(false);
+  const insideHoop = ball && Math.abs(ball.x - RIM.x) < RIM.r && ball.y < RIM.y + 0.04;
+  if (insideHoop) drawBall(ball);
+  drawNet(true);
+  drawRim(true);
+  drawPlayer(poseP, follow, held);
+  if (ball && !insideHoop) drawBall(ball);
 }
 
 // ---------------------------------------------------------------
@@ -387,6 +730,7 @@ let lastTime = performance.now(), leftover = 0;
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
+  sinceScore += dt;
 
   if (phase === 'rising') {
     const held = Math.max(0, now - pressedAt);
@@ -395,6 +739,7 @@ function frame(now) {
   } else if (phase === 'flying') {
     // סיום התנועה: היד נשארת למעלה עד שהכדור מגיע, ואז יורדת
     poseP = doneFor < 0.4 ? Math.min(1, poseP + dt * 2) : Math.max(0, poseP - dt * 3);
+    sinceRelease += dt;
     leftover += dt;
     while (leftover >= STEP) {
       leftover -= STEP;
@@ -403,19 +748,19 @@ function frame(now) {
       if (!ball.done) trail.push({ x: ball.x, y: ball.y });
       if (ball.done && !wasDone) finishShot();
     }
+    spin -= dt * (ball.done ? 3 : 13); // סיבוב לאחור, בערך פעמיים בשנייה
     if (ball.done) doneFor += dt;
-    if (doneFor > 0.8) { phase = 'ready'; ball = null; }
+    if (doneFor > 0.8) { phase = 'ready'; ball = null; spin = 0; }
   } else {
     poseP = Math.max(0, poseP - dt * 4);
   }
-  netKick = Math.max(0, netKick - dt * 2.5);
 
   draw();
   requestAnimationFrame(frame);
 }
 
 resize();
-showStats();
+showScore();
 requestAnimationFrame(frame);
 </script>
 </body>
