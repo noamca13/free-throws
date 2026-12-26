@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F3EA">
+<title>זריקות עונשין</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&display=swap" rel="stylesheet">
+
+<!-- ===== CSS: איך זה נראה ===== -->
+<style>
+  :root { --paper: #F6F3EA; --ink: #24332D; --soft: #5C6A63; --ball: #C7452D; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font-family: Rubik, Arial, sans-serif;
+    /* שלוש השורות הבאות מונעות גלילה, סימון טקסט ותפריט בזמן לחיצה ארוכה */
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+  .top, .bottom { position: fixed; inset-inline: 0; pointer-events: none; }
+  .top { top: calc(env(safe-area-inset-top) + 18px); padding-inline: 24px; }
+  .stats { display: flex; justify-content: space-between; max-width: 460px; margin-inline: auto; }
+  .stats div { text-align: center; min-width: 72px; }
+  .stats dt { font-size: 14px; color: var(--soft); }
+  .stats dd { font-size: 34px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  #word { height: 48px; margin-top: 10px; text-align: center; font-size: 36px; font-weight: 500; }
+  #word.perfect { color: var(--ball); }
+  .bottom { bottom: calc(env(safe-area-inset-bottom) + 14px); text-align: center; }
+  #hint { min-height: 24px; font-size: 17px; }
+  .version { margin-top: 10px; font-size: 12px; color: var(--soft); }
+</style>
+</head>
+<body>
+
+<!-- ===== HTML: מה יש על המסך ===== -->
+<canvas id="court" role="img" aria-label="שחקן על קו העונשין מול הסל"></canvas>
+<div class="top">
+  <dl class="stats">
+    <div><dt>ניקוד</dt><dd id="score">0</dd></div>
+    <div><dt>רצף</dt><dd id="streak">0</dd></div>
+    <div><dt>שיא רצף</dt><dd id="best">0</dd></div>
+  </dl>
+  <p id="word" aria-live="polite"></p>
+</div>
+<div class="bottom">
+  <p id="hint">לוחצים ומחזיקים, עוזבים בשיא</p>
+  <p class="version">גרסה <bdi>1.0</bdi></p>
+</div>
+
+<!-- ===== JavaScript: מה קורה כשלוחצים ===== -->
+<script>
+// ---------------------------------------------------------------
+// מספרים לכיוון התחושה. אלה המספרים שכדאי לשחק איתם!
+// הזמנים באלפיות שנייה (1000 = שנייה אחת)
+// ---------------------------------------------------------------
+const PEAK_MS = 700;         // כמה זמן לוקח לעלות עד השיא. קטן יותר = זריקה מהירה יותר
+const PERFECT_MS = 28;       // סטייה עד כאן נחשבת "בול"
+const LUCKY_MS = 80;         // סטייה גדולה מזה לא תיכנס גם אם הכדור קופץ על הטבעת
+const METERS_PER_MS = 0.002; // כמה מטרים הכדור סוטה על כל אלפית שנייה. גדול יותר = קשה יותר
+const ARC_DEGREES = 53;      // זווית הזריקה. גדול יותר = קשת גבוהה יותר
+const MIN_HOLD_MS = 250;     // לחיצה קצרה מזה לא נחשבת זריקה
+const MAX_LATE_MS = 350;     // מי שמחזיק יותר מדי, הכדור יוצא לבד באיחור כזה
+
+// ---------------------------------------------------------------
+// המגרש, במטרים אמיתיים. x = מרחק מהשחקן, y = גובה מהרצפה
+// ---------------------------------------------------------------
+const GRAVITY = 9.81;
+const BALL_R = 0.12;
+const RIM = { x: 4.19, y: 3.05, r: 0.2286 };
+const BOARD = { x: 4.57, bottom: 2.9, top: 3.97 };
+const AIM_DEEP = 0.03; // מכוונים טיפה אחרי מרכז הטבעת, כך שהשיא יושב באמצע חלון הקליעה
+const STEP = 1 / 240; // הפיזיקה מחושבת 240 פעמים בשנייה
+
+// ---------------------------------------------------------------
+// הלב של המשחק: מתזמון לכדור באוויר
+// ---------------------------------------------------------------
+// error = זמן העזיבה פחות זמן השיא. מינוס = מוקדם, פלוס = מאוחר
+function launchBall(from, error) {
+  const targetX = RIM.x + AIM_DEEP - error * METERS_PER_MS; // מוקדם = ארוך, מאוחר = קצר
+  const angle = ARC_DEGREES * Math.PI / 180;
+  const dx = targetX - from.x;
+  const dy = RIM.y - from.y;
+  // נוסחה מפיזיקה: המהירות שמביאה את הכדור בדיוק לנקודת המטרה
+  const speed = Math.sqrt(GRAVITY * dx * dx /
+    (2 * Math.cos(angle) ** 2 * (dx * Math.tan(angle) - dy)));
+  return {
+    x: from.x, y: from.y,
+    vx: speed * Math.cos(angle), vy: speed * Math.sin(angle),
+    sloppy: Math.abs(error) > LUCKY_MS,
+    scored: false, done: false, time: 0
+  };
+}
+
+// פישוט בכוונה: בפספוס גדול הטבעת או הקרש זורקים את הכדור החוצה,
+// כדי שתזמון גרוע לא ייכנס במקרה מקפיצת מזל
+function throwOut(b) {
+  b.vx = -1.7;
+  b.vy = 2.2;
+}
+
+function bounceOffPoint(b, px, py) {
+  const dx = b.x - px, dy = b.y - py;
+  const dist = Math.hypot(dx, dy);
+  if (dist >= BALL_R || dist === 0) return;
+  const nx = dx / dist, ny = dy / dist;
+  b.x = px + nx * BALL_R;
+  b.y = py + ny * BALL_R;
+  const into = b.vx * nx + b.vy * ny;
+  if (into < 0) { b.vx -= 1.5 * into * nx; b.vy -= 1.5 * into * ny; }
+  if (b.sloppy) throwOut(b);
+}
+
+// מזיז את הכדור צעד אחד קטן קדימה
+function stepBall(b) {
+  const beforeY = b.y;
+  b.time += STEP;
+  b.x += b.vx * STEP;
+  b.y += b.vy * STEP - GRAVITY * STEP * STEP / 2;
+  b.vy -= GRAVITY * STEP;
+
+  if (!b.scored) {
+    bounceOffPoint(b, RIM.x - RIM.r, RIM.y); // חלק קדמי של הטבעת
+    bounceOffPoint(b, RIM.x + RIM.r, RIM.y); // חלק אחורי של הטבעת
+    bounceOffPoint(b, BOARD.x, BOARD.top);
+    const inFrontOfBoard = b.y > BOARD.bottom && b.y < BOARD.top && b.x < BOARD.x;
+    if (inFrontOfBoard && b.x + BALL_R > BOARD.x) {
+      b.x = BOARD.x - BALL_R;
+      if (b.sloppy) throwOut(b);
+      else if (b.vx > 0) b.vx *= -0.6;
+    }
+    // קליעה: מרכז הכדור ירד דרך הטבעת
+    if (beforeY >= RIM.y && b.y < RIM.y && Math.abs(b.x - RIM.x) < RIM.r) {
+      b.scored = true;
+      b.done = true;
+      b.vx *= 0.15; // הרשת מאטה את הכדור
+      b.vy *= 0.5;
+    }
+  }
+  if (b.y < RIM.y - 0.35 && b.vy < 0 && b.x > 1.5) b.done = true;
+  if (b.time > 5) b.done = true;
+  if (b.y < BALL_R && b.vy < 0) { b.y = BALL_R; b.vy *= -0.6; b.vx *= 0.8; }
+}
+
+// ---------------------------------------------------------------
+// תנוחת השחקן. p=0 כיפוף, p=1 שיא. הרגליים והיד נעות יחד
+// ---------------------------------------------------------------
+const mix = (a, b, t) => a + (b - a) * t;
+const mixPoint = (a, b, t) => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) });
+
+function getPose(p) {
+  return {
+    heel: mixPoint({ x: -0.12, y: 0.03 }, { x: -0.05, y: 0.15 }, p),
+    hip: mixPoint({ x: -0.2, y: 0.8 }, { x: 0, y: 1.08 }, p),
+    neck: mixPoint({ x: -0.02, y: 1.32 }, { x: 0.05, y: 1.68 }, p),
+    hand: mixPoint({ x: 0.33, y: 1.2 }, { x: 0.42, y: 2.22 }, p)
+  };
+}
+const ballInHand = pose => ({ x: pose.hand.x + 0.05, y: pose.hand.y + 0.14 });
+
+// מוצא איפה הברך או המרפק, כך שאורך העצמות לא משתנה
+function joint(a, b, len1, len2, side) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const d = Math.min(Math.hypot(dx, dy), len1 + len2 - 0.001);
+  const along = (len1 * len1 - len2 * len2 + d * d) / (2 * d);
+  const out = Math.sqrt(Math.max(0, len1 * len1 - along * along)) * side;
+  return { x: a.x + (dx * along - dy * out) / d, y: a.y + (dy * along + dx * out) / d };
+}
+
+// ---------------------------------------------------------------
+// מצב המשחק: ready (מוכן), rising (עולה), flying (הכדור באוויר)
+// ---------------------------------------------------------------
+const $ = id => document.getElementById(id);
+const SAVE_KEY = 'free-throws-v1';
+let phase = 'ready';
+let pressedAt = 0;
+let poseP = 0;
+let ball = null;
+let trail = [];
+let doneFor = 0;
+let netKick = 0;
+let score = 0, streak = 0, best = loadBest();
+
+function loadBest() {
+  try { return Number(JSON.parse(localStorage.getItem(SAVE_KEY)).best) || 0; }
+  catch { return 0; }
+}
+function saveBest() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ best })); }
+  catch { /* גלישה פרטית: המשחק ממשיך, רק השיא לא נשמר */ }
+}
+function showStats() {
+  $('score').textContent = score;
+  $('streak').textContent = streak;
+  $('best').textContent = best;
+}
+function showWord(text, perfect) {
+  $('word').textContent = text;
+  $('word').className = perfect ? 'perfect' : '';
+}
+
+// עולה בקצב אחיד עד השיא, ואז יורד באותו קצב
+function riseAt(ms) {
+  const t = ms / PEAK_MS;
+  return Math.max(0, t <= 1 ? t : 2 - t);
+}
+
+function press(time) {
+  if (phase !== 'ready') return;
+  phase = 'rising';
+  pressedAt = time;
+  trail = [];
+  showWord('');
+}
+
+function release(time) {
+  if (phase !== 'rising') return;
+  const held = time - pressedAt;
+  if (held < MIN_HOLD_MS) { cancel(); $('hint').textContent = 'להחזיק עד שהשחקן מגיע לשיא'; return; }
+  const error = Math.min(held - PEAK_MS, MAX_LATE_MS); // החישוב המרכזי
+  poseP = riseAt(PEAK_MS + error);
+  ball = launchBall(ballInHand(getPose(poseP)), error);
+  phase = 'flying';
+  doneFor = 0;
+  $('hint').textContent = '';
+  if (Math.abs(error) <= PERFECT_MS) showWord('בול', true);
+  else showWord(error < 0 ? 'מוקדם' : 'מאוחר');
+}
+
+function cancel() {
+  if (phase === 'rising') phase = 'ready';
+}
+
+function finishShot() {
+  if (ball.scored) {
+    score += 1;
+    streak += 1;
+    netKick = 1;
+    if (streak > best) { best = streak; saveBest(); }
+  } else {
+    streak = 0;
+  }
+  showStats();
+}
+
+// ---------------------------------------------------------------
+// לחיצות: אצבע, עכבר או מקש רווח
+// event.timeStamp הוא הרגע המדויק של הלחיצה, לכן התזמון הוגן
+// ---------------------------------------------------------------
+let activePointer = null;
+addEventListener('pointerdown', e => {
+  if (activePointer !== null || e.button !== 0) return;
+  activePointer = e.pointerId;
+  press(e.timeStamp);
+});
+addEventListener('pointerup', e => {
+  if (e.pointerId !== activePointer) return;
+  activePointer = null;
+  release(e.timeStamp);
+});
+addEventListener('pointercancel', e => {
+  if (e.pointerId !== activePointer) return;
+  activePointer = null;
+  cancel();
+});
+addEventListener('keydown', e => {
+  if (e.code !== 'Space') return;
+  e.preventDefault();
+  if (!e.repeat) press(e.timeStamp);
+});
+addEventListener('keyup', e => { if (e.code === 'Space') release(e.timeStamp); });
+addEventListener('blur', () => { activePointer = null; cancel(); });
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+
+// ---------------------------------------------------------------
+// ציור
+// ---------------------------------------------------------------
+const canvas = $('court');
+const ctx = canvas.getContext('2d');
+const INK = '#24332D', ACCENT = '#C7452D';
+let view = {};
+
+function resize() {
+  const w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const bottomSpace = Math.max(90, h * 0.17);
+  const scale = Math.min(w / 5.75, (h - bottomSpace - 125) / 4.75);
+  const spare = Math.max(0, h - bottomSpace - 125 - 4.3 * scale); // גובה פנוי במסך ארוך
+  view = { w, h, dpr, scale, left: (w - 5.75 * scale) / 2 + 0.7 * scale, ground: h - bottomSpace - spare * 0.4 };
+}
+addEventListener('resize', resize);
+
+const sx = x => view.left + x * view.scale; // ממטרים לפיקסלים
+const sy = y => view.ground - y * view.scale;
+
+function line(points, width = 3, color = INK) {
+  ctx.beginPath();
+  points.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+function circle(x, y, r) {
+  ctx.beginPath();
+  ctx.arc(sx(x), sy(y), r * view.scale, 0, Math.PI * 2);
+}
+
+function drawBasket() {
+  line([{ x: 4.85, y: 0 }, { x: 4.85, y: 3.3 }, { x: BOARD.x, y: 3.3 }]);
+  line([{ x: BOARD.x, y: BOARD.bottom }, { x: BOARD.x, y: BOARD.top }], 5);
+  const L = RIM.x - RIM.r, R = RIM.x + RIM.r, y = RIM.y;
+  const low = y - 0.42 - 0.1 * netKick, sway = 0.05 * netKick;
+  for (let i = 0; i <= 4; i++) {
+    const top = mix(L, R, i / 4), end = mix(L + 0.09, R - 0.09, i / 4) + sway;
+    line([{ x: top, y }, { x: end, y: low }], 1.3);
+  }
+  for (const t of [0.35, 0.7]) {
+    const inset = 0.09 * t, ny = mix(y, low, t);
+    line([{ x: L + inset + sway * t, y: ny }, { x: R - inset + sway * t, y: ny }], 1.3);
+  }
+  line([{ x: L, y }, { x: BOARD.x, y }], 4, ACCENT);
+}
+
+function drawPlayer(p, following) {
+  const s = getPose(p);
+  const toe = { x: 0.1, y: 0.03 };
+  const knee = joint(s.heel, s.hip, 0.49, 0.5, -1);
+  const back = { x: s.heel.x - 0.16, y: s.heel.y };
+  const backKnee = joint(back, s.hip, 0.5, 0.5, -1);
+  line([{ x: toe.x - 0.16, y: 0.03 }, back, backKnee, s.hip], 2.2);
+  line([toe, s.heel, knee, s.hip, s.neck], 3.2);
+  const shoulder = { x: s.neck.x, y: s.neck.y - 0.08 };
+  const elbow = joint(shoulder, s.hand, 0.36, 0.37, -1);
+  line([shoulder, elbow, s.hand], 3.2);
+  // כף היד: מחזיקה את הכדור, ואחרי השחרור נופלת קדימה ורפויה
+  const palm = following ? { x: s.hand.x + 0.14, y: s.hand.y - 0.07 }
+                         : { x: s.hand.x + 0.1, y: s.hand.y + 0.03 };
+  line([s.hand, palm], 3.2);
+  circle(s.neck.x - 0.02, s.neck.y + 0.19, 0.13);
+  ctx.fillStyle = '#F6F3EA';
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+}
+
+function drawBall(b) {
+  circle(b.x, b.y, BALL_R);
+  ctx.fillStyle = ACCENT;
+  ctx.fill();
+}
+
+function draw() {
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  ctx.clearRect(0, 0, view.w, view.h);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(0, view.ground);
+  ctx.lineTo(view.w, view.ground);
+  ctx.stroke();
+  line([{ x: 0.2, y: 0 }, { x: 0.2, y: -0.12 }], 3, ACCENT); // קו העונשין
+
+  if (trail.length > 1) {
+    ctx.setLineDash([2, 7]);
+    line(trail, 2, ACCENT);
+    ctx.setLineDash([]);
+  }
+  drawBasket();
+  drawPlayer(poseP, phase === 'flying' && doneFor < 0.4);
+  drawBall(ball || ballInHand(getPose(poseP)));
+}
+
+// ---------------------------------------------------------------
+// הלולאה: רצה בכל פריים, מעדכנת ואז מציירת
+// ---------------------------------------------------------------
+let lastTime = performance.now(), leftover = 0;
+
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+  lastTime = now;
+
+  if (phase === 'rising') {
+    const held = Math.max(0, now - pressedAt);
+    poseP = riseAt(held);
+    if (held >= PEAK_MS + MAX_LATE_MS) release(pressedAt + PEAK_MS + MAX_LATE_MS);
+  } else if (phase === 'flying') {
+    // סיום התנועה: היד נשארת למעלה עד שהכדור מגיע, ואז יורדת
+    poseP = doneFor < 0.4 ? Math.min(1, poseP + dt * 2) : Math.max(0, poseP - dt * 3);
+    leftover += dt;
+    while (leftover >= STEP) {
+      leftover -= STEP;
+      const wasDone = ball.done;
+      stepBall(ball);
+      if (!ball.done) trail.push({ x: ball.x, y: ball.y });
+      if (ball.done && !wasDone) finishShot();
+    }
+    if (ball.done) doneFor += dt;
+    if (doneFor > 0.8) { phase = 'ready'; ball = null; }
+  } else {
+    poseP = Math.max(0, poseP - dt * 4);
+  }
+  netKick = Math.max(0, netKick - dt * 2.5);
+
+  draw();
+  requestAnimationFrame(frame);
+}
+
+resize();
+showStats();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
